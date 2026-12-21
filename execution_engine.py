@@ -1,0 +1,228 @@
+
+import math
+import pandas as pd
+import exchange_calendars as xcals
+
+from market_data import get_stock_data
+from paper_trader import get_open_positions
+from autonomous_agent import run_agent
+
+
+CALENDAR = xcals.get_calendar("XNYS")
+
+
+def latest_completed_session():
+
+    now = pd.Timestamp.now(tz="UTC")
+
+    today = pd.Timestamp(
+        now.tz_convert("America/New_York").date()
+    )
+
+    session = CALENDAR.date_to_session(
+        today,
+        direction="previous"
+    )
+
+    if now < CALENDAR.session_close(session):
+        session = CALENDAR.previous_session(session)
+
+    return str(session.date())
+
+
+def next_trading_session(session):
+
+    next_session = CALENDAR.next_session(
+        pd.Timestamp(session)
+    )
+
+    return str(next_session.date())
+
+
+def get_session_bar(symbol, session):
+
+    data = get_stock_data(symbol).copy()
+
+    dates = pd.to_datetime(
+        data["date"]
+    ).dt.strftime("%Y-%m-%d")
+
+    rows = data[dates == session]
+
+    if len(rows) != 1:
+        return None
+
+    row = rows.iloc[0]
+
+    bar = {
+        key: float(row[key])
+        for key in ["open", "high", "low", "close"]
+    }
+
+    if not all(
+        math.isfinite(v) and v > 0
+        for v in bar.values()
+    ):
+        return None
+
+    if not (
+        bar["low"] <= bar["open"] <= bar["high"]
+        and
+        bar["low"] <= bar["close"] <= bar["high"]
+    ):
+        return None
+
+    return bar
+
+
+def evaluate_exit(position, bar):
+
+    stop = float(position["stop_loss"])
+    target = float(position["take_profit"])
+
+    if bar["open"] <= stop:
+        return bar["open"], "Stop loss gap"
+
+    if bar["open"] >= target:
+        return bar["open"], "Take profit gap"
+
+    if bar["low"] <= stop:
+        return stop, "Stop loss"
+
+    if bar["high"] >= target:
+        return target, "Take profit"
+
+    return None, "Hold"
+
+
+def preview_execution(db):
+
+    session = latest_completed_session()
+    next_session = next_trading_session(session)
+
+    positions = get_open_positions(db)
+
+    pending = db.rpc(
+        "get_pending_orders", {}
+    ).execute().data or []
+
+    actions = []
+
+    for position in positions:
+
+        symbol = position["symbol"]
+
+        try:
+            opened = pd.Timestamp(
+                position["opened_at"]
+            )
+
+            if opened.tzinfo is None:
+                opened = opened.tz_localize("UTC")
+
+            opened_date = str(
+                opened.tz_convert(
+                    "America/New_York"
+                ).date()
+            )
+
+            if opened_date >= session:
+                continue
+
+            bar = get_session_bar(
+                symbol, session
+            )
+
+            if bar is None:
+                continue
+
+            price, reason = evaluate_exit(
+                position, bar
+            )
+
+            actions.append({
+                "Stock": symbol,
+                "Action": (
+                    "SELL PREVIEW"
+                    if price is not None
+                    else "HOLD"
+                ),
+                "Price": (
+                    price if price is not None
+                    else bar["close"]
+                ),
+                "Reason": reason
+            })
+
+        except Exception:
+            actions.append({
+                "Stock": symbol,
+                "Action": "SKIP",
+                "Reason": "Position data unavailable"
+            })
+
+    for order in pending:
+
+        symbol = order["symbol"]
+        execution_date = order["execution_date"]
+
+        if execution_date < session:
+
+            actions.append({
+                "Stock": symbol,
+                "Action": "EXPIRE PREVIEW",
+                "Reason": "Order session has passed"
+            })
+
+            continue
+
+        if execution_date != session:
+            continue
+
+        try:
+            bar = get_session_bar(
+                symbol, session
+            )
+
+            if bar is None:
+                continue
+
+            reference = float(
+                order["reference_price"]
+            )
+
+            gap = abs(
+                bar["open"] / reference - 1
+            )
+
+            actions.append({
+                "Stock": symbol,
+                "Action": (
+                    "CANCEL PREVIEW"
+                    if gap > 0.05
+                    else "BUY PREVIEW"
+                ),
+                "Price": bar["open"],
+                "Reason": (
+                    "Opening price deviation"
+                    if gap > 0.05
+                    else "Scheduled paper order"
+                )
+            })
+
+        except Exception:
+            actions.append({
+                "Stock": symbol,
+                "Action": "SKIP",
+                "Reason": "Market data unavailable"
+            })
+
+    result = run_agent(db, session)
+
+    result["session"] = session
+    result["next_session"] = next_session
+    result["execution_actions"] = pd.DataFrame(
+        actions
+    )
+
+    return result
