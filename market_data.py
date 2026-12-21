@@ -1,14 +1,19 @@
+
 import json
 import urllib.request
 import urllib.parse
 import pandas as pd
 import streamlit as st
+import time
 
 
 @st.cache_data(ttl=14400, show_spinner=False)
 def get_stock_data(symbol):
 
     symbol = symbol.strip().upper()
+
+    if "ALPHA_VANTAGE_API_KEY" not in st.secrets:
+        raise ValueError("API key missing from Secrets")
 
     api_key = st.secrets["ALPHA_VANTAGE_API_KEY"]
 
@@ -21,17 +26,40 @@ def get_stock_data(symbol):
 
     url = "https://www.alphavantage.co/query?" + params
 
+    time.sleep(2)
+
     try:
         with urllib.request.urlopen(url, timeout=30) as response:
             result = json.loads(response.read())
+
     except Exception:
-        raise ValueError("Unable to connect to market data provider.") from None
+        raise ValueError(
+            "Market data connection failed"
+        ) from None
 
     if "Time Series (Daily)" not in result:
-        raise ValueError(
-            "Market data unavailable. Check the stock symbol, "
-            "API key and API usage limits."
-        )
+
+        message = " ".join(
+            str(result.get(key, ""))
+            for key in ["Note", "Information", "Error Message"]
+        ).lower()
+
+        if any(word in message for word in [
+            "rate limit", "frequency", "requests per",
+            "call limit", "calls per"
+        ]):
+            raise ValueError("API request limit reached")
+
+        if "premium" in message:
+            raise ValueError("API subscription restriction")
+
+        if "api key" in message or "apikey" in message:
+            raise ValueError("API key or access issue")
+
+        if "Error Message" in result:
+            raise ValueError("Invalid market data request")
+
+        raise ValueError("Market data unavailable")
 
     rows = []
 
