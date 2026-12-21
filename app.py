@@ -15,6 +15,7 @@ from portfolio_ui import show_portfolio
 
 db = require_login()
 from portfolio_ui import show_portfolio
+from trade_ui import show_trade_controls
 st.header("My Virtual Portfolio")
 
 try:
