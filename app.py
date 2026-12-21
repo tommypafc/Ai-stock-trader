@@ -14,6 +14,9 @@ from auth import require_login
 from portfolio_ui import show_portfolio
 
 db = require_login()
+from market_data import configure_market_data
+
+configure_market_data(db)
 from portfolio_ui import show_portfolio
 from trade_ui import show_trade_controls
 from autonomous_agent import run_agent
