@@ -228,7 +228,26 @@ def preview_execution(db):
     return result
 
 def queue_planned_trades(db, result):
+    scan = result["scan"]
 
+    expected = {
+        "AAPL", "MSFT", "NVDA", "AMZN",
+        "TSLA", "GOOGL", "META", "AMD"
+    }
+
+    if len(scan) != len(expected):
+        raise ValueError("Incomplete market scan")
+
+    if set(scan["Stock"]) != expected:
+        raise ValueError("Missing stock data")
+
+    if not scan["Status"].eq("OK").all():
+        raise ValueError("Market data incomplete")
+
+    if not scan["Data date"].eq(
+        result["session"]
+    ).all():
+        raise ValueError("Outdated market data")
     session = result["session"]
     next_session = result["next_session"]
 
