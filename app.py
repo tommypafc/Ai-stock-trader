@@ -224,3 +224,110 @@ if "scan_results" in st.session_state:
         "Signals are not validated trade recommendations. "
         "Daily prices may be delayed."
     )
+
+from decision_engine import evaluate_opportunity
+
+st.divider()
+
+st.header("Trading Decision Engine V4")
+
+st.caption(
+    "Experimental scoring system. Simulation only."
+)
+
+decision_capital = st.number_input(
+    "Decision engine capital (USD)",
+    min_value=50.0,
+    value=250.0,
+    step=25.0
+)
+
+decision_risk = st.slider(
+    "Decision engine risk per trade (%)",
+    0.1, 1.0, 0.5, 0.1
+)
+
+if "scan_results" not in st.session_state:
+
+    st.info("Run a market scan first.")
+
+else:
+
+    if st.button(
+        "Evaluate Trading Opportunities",
+        type="primary"
+    ):
+
+        decisions = []
+
+        for stock in st.session_state[
+            "scan_results"
+        ].to_dict("records"):
+
+            decision = evaluate_opportunity(
+                stock,
+                capital=decision_capital,
+                risk_pct=decision_risk
+            )
+
+            decisions.append(decision)
+
+        st.session_state["decisions"] = (
+            pd.DataFrame(decisions)
+            .sort_values("Score", ascending=False)
+        )
+
+    if "decisions" in st.session_state:
+
+        decisions = st.session_state["decisions"]
+
+        st.subheader("Opportunity Rankings")
+
+        st.dataframe(
+            decisions,
+            use_container_width=True,
+            hide_index=True
+        )
+
+        for _, row in decisions.iterrows():
+
+            with st.expander(
+                f"{row['Stock']} - "
+                f"{row['Score']}/100 - "
+                f"{row['Decision']}"
+            ):
+
+                st.progress(
+                    int(row["Score"]) / 100
+                )
+
+                st.write(row["Reason"])
+
+                if row["Decision"] == "PAPER WATCHLIST":
+
+                    st.metric(
+                        "Reference price",
+                        f"${row['Reference price ($)']:.2f}"
+                    )
+
+                    st.metric(
+                        "Hypothetical position",
+                        f"${row['Position value ($)']:.2f}"
+                    )
+
+                    st.metric(
+                        "Stop level",
+                        f"${row['Stop level ($)']:.2f}"
+                    )
+
+                    st.metric(
+                        "Target level",
+                        f"${row['Target level ($)']:.2f}"
+                    )
+
+        st.warning(
+            "Scores are not probabilities of success. "
+            "Position sizes are calculated independently "
+            "and do not account for combined portfolio risk. "
+            "No orders have been placed."
+        )
