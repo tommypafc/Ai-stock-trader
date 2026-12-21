@@ -5,14 +5,14 @@ from strategy import run_backtest
 from market_data import get_stock_data
 
 st.set_page_config(
-    
+    page_title="AI Trader",
+    layout="wide"
+)
+
 from auth import require_login
 
 db = require_login()
- page_title="AI Stock Trader V2",
-    page_icon="📈",
-    layout="wide"
-)
+
 
 st.title("AI Stock Trader V2")
 st.caption("US Market Research and Simulation")
