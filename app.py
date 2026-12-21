@@ -25,6 +25,7 @@ stocks = {
     "Tesla": "TSLA",
     "Alphabet": "GOOGL",
     "Meta": "META",
+    
     "AMD": "AMD"
 }
 
@@ -149,3 +150,77 @@ if st.button("Analyse stock", type="primary"):
             "Analysis failed. Check your API key, "
             "API limits and trading settings."
         )
+
+from scanner import scan_market, STOCKS
+
+st.divider()
+
+st.header("Automatic US Market Scanner")
+
+st.caption(
+    "Daily market data and rules-based signals. "
+    "Research and simulation only."
+)
+
+selected_stocks = st.multiselect(
+    "Stocks to scan",
+    STOCKS,
+    default=STOCKS
+)
+
+st.info(
+    "Each uncached stock may use one API request."
+)
+
+if st.button("Scan US Market", type="primary"):
+
+    if not selected_stocks:
+        st.warning("Select at least one stock.")
+
+    else:
+        with st.spinner("Scanning selected stocks..."):
+            results = scan_market(selected_stocks)
+
+        st.session_state["scan_results"] = results
+
+if "scan_results" in st.session_state:
+
+    results = st.session_state["scan_results"]
+
+    st.subheader("Market scan results")
+
+    st.dataframe(
+        results,
+        use_container_width=True,
+        hide_index=True
+    )
+
+    bullish = results[
+        results["Signal"] == "Bullish setup"
+    ]
+
+    bearish = results[
+        results["Signal"] == "Bearish setup"
+    ]
+
+    neutral = results[
+        results["Signal"] == "Neutral"
+    ]
+
+    unavailable = results[
+        results["Signal"] == "Unavailable"
+    ]
+
+    st.metric("Bullish setups", len(bullish))
+    st.metric("Bearish setups", len(bearish))
+    st.metric("Neutral setups", len(neutral))
+    st.metric("Unavailable stocks", len(unavailable))
+
+    if not bullish.empty:
+        st.subheader("Bullish watchlist")
+        st.dataframe(bullish, hide_index=True)
+
+    st.warning(
+        "Signals are not validated trade recommendations. "
+        "Daily prices may be delayed."
+    )
