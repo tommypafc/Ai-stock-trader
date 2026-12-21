@@ -364,3 +364,4 @@ else:
             "No orders have been placed."
         )
 show_portfolio(db)
+show_trade_controls(db)
