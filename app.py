@@ -16,6 +16,7 @@ from portfolio_ui import show_portfolio
 db = require_login()
 from portfolio_ui import show_portfolio
 from trade_ui import show_trade_controls
+from autonomous_agent import run_agent
 st.header("My Virtual Portfolio")
 
 try:
@@ -365,3 +366,79 @@ else:
         )
 show_portfolio(db)
 show_trade_controls(db)
+
+st.divider()
+
+st.header("Autonomous Agent Control Centre")
+
+st.info(
+    "Agent preview mode. No automatic "
+    "trades will be executed."
+)
+
+session_date = st.date_input(
+    "Expected completed US market session"
+)
+
+if st.button(
+    "Run Autonomous Agent",
+    type="primary"
+):
+
+    try:
+        with st.spinner(
+            "Agent analysing market opportunities..."
+        ):
+
+            st.session_state["agent_result"] = (
+                run_agent(
+                    db,
+                    str(session_date)
+                )
+            )
+
+    except Exception:
+        st.session_state.pop("agent_result", None)
+        st.error("Agent cycle failed.")
+
+if "agent_result" in st.session_state:
+
+    result = st.session_state["agent_result"]
+
+    st.subheader("Agent Market Scan")
+    st.dataframe(
+        result["scan"],
+        hide_index=True
+    )
+
+    st.subheader("Agent Decision Rankings")
+    st.dataframe(
+        result["decisions"],
+        hide_index=True
+    )
+
+    st.subheader("Proposed Paper Trades")
+
+    if result["planned_trades"].empty:
+        st.info("No qualifying new trades.")
+    else:
+        st.dataframe(
+            result["planned_trades"],
+            hide_index=True
+        )
+
+    st.metric(
+        "Projected Remaining Cash",
+        f"${result['remaining_cash']:.2f}"
+    )
+
+    if not result["activity"].empty:
+
+        st.subheader("Skipped Opportunities")
+
+        st.dataframe(
+            result["activity"],
+            hide_index=True
+        )
+
+    st.success("Agent analysis cycle completed.")
