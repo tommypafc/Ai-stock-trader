@@ -22,7 +22,8 @@ from trade_ui import show_trade_controls
 from autonomous_agent import run_agent
 from execution_engine import (
     preview_execution,
-    queue_planned_trades
+    queue_planned_trades,
+    run_daily_cycle
 )
 st.header("My Virtual Portfolio")
 
@@ -556,3 +557,95 @@ except Exception as e:
     st.error(
         f"Unable to load orders: {type(e).__name__}"
     )
+
+st.divider()
+
+st.header("Autonomous Trading Agent")
+
+st.warning(
+    "PAPER TRADING - No real money is used."
+)
+
+st.caption(
+    "Automatic execution is currently disabled."
+)
+
+if st.button(
+    "Run Daily Trading Cycle",
+    key="daily_agent_cycle"
+):
+
+    try:
+
+        with st.spinner(
+            "Checking market data and trading conditions..."
+        ):
+
+            cycle = run_daily_cycle(db)
+
+        st.success(cycle["status"])
+
+        st.write(
+            "Trading session:", cycle["session"]
+        )
+
+        if "stocks_scanned" in cycle:
+
+            col1, col2 = st.columns(2)
+
+            col1.metric(
+                "Stocks analysed",
+                cycle["stocks_scanned"]
+            )
+
+            col2.metric(
+                "Proposed trades",
+                cycle["proposed_trades"]
+            )
+
+            st.subheader("Proposed Purchases")
+
+            st.dataframe(
+                cycle["planned_trades"],
+                hide_index=True
+            )
+
+            st.subheader("Position Management")
+
+            st.dataframe(
+                cycle["execution_actions"],
+                hide_index=True
+            )
+
+    except ValueError as e:
+
+        st.warning(str(e))
+
+    except Exception as e:
+
+        st.error(
+            f"Trading cycle failed: {type(e).__name__}"
+        )
+
+st.subheader("Trading Cycle History")
+
+try:
+
+    cycles = db.rpc(
+        "get_agent_cycles", {}
+    ).execute().data or []
+
+    if cycles:
+
+        st.dataframe(
+            pd.DataFrame(cycles),
+            hide_index=True
+        )
+
+    else:
+
+        st.info("No completed trading cycles yet.")
+
+except Exception:
+
+    st.warning("Cycle history unavailable.")
