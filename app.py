@@ -13,6 +13,31 @@ from auth import require_login
 
 db = require_login()
 
+st.header("My Virtual Portfolio")
+
+try:
+    portfolio = db.table("portfolio").select(
+        "starting_balance,cash_balance,currency"
+    ).eq("id", 1).single().execute().data
+
+    st.metric(
+        "Available cash",
+        f"${float(portfolio['cash_balance']):,.2f}"
+    )
+
+    st.metric(
+        "Starting capital",
+        f"${float(portfolio['starting_balance']):,.2f}"
+    )
+
+    st.caption("Paper trading only - USD")
+
+except Exception:
+    st.error("Unable to load portfolio.")
+    st.stop()
+
+st.divider()
+
 
 st.title("AI Stock Trader V2")
 st.caption("US Market Research and Simulation")
