@@ -362,3 +362,4 @@ else:
             "and do not account for combined portfolio risk. "
             "No orders have been placed."
         )
+show_portfolio(db)
