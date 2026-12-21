@@ -61,18 +61,57 @@ def analyse_stock(symbol):
     }
 
 
+
 def scan_market(symbols=None):
 
     results = []
+    limit_reached = False
 
     for symbol in symbols or STOCKS:
+
+        if limit_reached:
+            results.append({
+                "Stock": symbol,
+                "Signal": "Unavailable",
+                "Status": "Skipped - API limit reached"
+            })
+            continue
+
         try:
             results.append(analyse_stock(symbol))
+
+        except ValueError as error:
+
+            allowed_messages = [
+                "API request limit reached",
+                "API subscription restriction",
+                "API key or access issue",
+                "API key missing from Secrets",
+                "Market data connection failed",
+                "Invalid market data request",
+                "Market data unavailable",
+                "Insufficient price history"
+            ]
+
+            message = str(error)
+
+            if message not in allowed_messages:
+                message = "Data processing failed"
+
+            results.append({
+                "Stock": symbol,
+                "Signal": "Unavailable",
+                "Status": message
+            })
+
+            if message == "API request limit reached":
+                limit_reached = True
+
         except Exception:
             results.append({
                 "Stock": symbol,
                 "Signal": "Unavailable",
-                "Status": "Data request failed"
+                "Status": "Unexpected processing error"
             })
 
     return pd.DataFrame(results)
