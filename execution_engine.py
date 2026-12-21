@@ -226,3 +226,73 @@ def preview_execution(db):
     )
 
     return result
+
+def queue_planned_trades(db, result):
+
+    session = result["session"]
+    next_session = result["next_session"]
+
+    if session != latest_completed_session():
+        raise ValueError("Outdated trading session")
+
+    if next_session != next_trading_session(session):
+        raise ValueError("Invalid execution session")
+
+    portfolio = db.table("portfolio").select(
+        "starting_balance"
+    ).eq("id", 1).single().execute().data
+
+    capital = float(portfolio["starting_balance"])
+
+    queued = []
+
+    for trade in result["planned_trades"].to_dict(
+        "records"
+    ):
+
+        price = float(trade["Reference price"])
+
+        stop = float(trade["Reference stop"])
+
+        target = float(trade["Reference target"])
+
+        stop_pct = max(
+            0.02, (price - stop) / price
+        )
+
+        target_pct = max(
+            0.04, (target - price) / price
+        )
+
+        if stop_pct > 0.10 or target_pct > 0.20:
+            continue
+
+        amount = min(
+            float(trade["Planned investment"]),
+            capital * 0.005 / stop_pct,
+            capital * 0.25
+        )
+
+        amount = math.floor(amount * 100) / 100
+
+        if amount < 1:
+            continue
+
+        response = db.rpc(
+            "queue_paper_order",
+            {
+                "p_symbol": trade["Stock"],
+                "p_signal_date": session,
+                "p_execution_date": next_session,
+                "p_score": int(trade["Score"]),
+                "p_reference_price": price,
+                "p_investment": amount,
+                "p_stop_pct": stop_pct,
+                "p_target_pct": target_pct
+            }
+        ).execute()
+
+        if response.data is not None:
+            queued.append(trade["Stock"])
+
+    return queued
