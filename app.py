@@ -1,74 +1,151 @@
+
 import streamlit as st
 import pandas as pd
 from strategy import run_backtest
+from market_data import get_stock_data
 
-st.set_page_config(page_title="AI Trader — Paper Lab", page_icon="📈", layout="wide")
-st.title("AI Trader — Paper Trading Lab")
-st.caption("Research and simulation only. This app does not connect to a broker or place orders.")
+st.set_page_config(
+    page_title="AI Stock Trader V2",
+    page_icon="📈",
+    layout="wide"
+)
+
+st.title("AI Stock Trader V2")
+st.caption("US Market Research and Simulation")
 
 st.warning(
-    "Trading 212's UK Invest terms prohibit use of its Share Dealing Services for "
-    "algorithmic trading. This starter therefore has no Trading 212 connection and "
-    "cannot send live orders."
+    "Simulation only. No real money or broker connection."
 )
 
-uploaded = st.file_uploader("Upload historical OHLCV data (CSV)", type=["csv"])
-st.markdown(
-    "Required columns: `date, open, high, low, close, volume`. "
-    "Use daily or intraday candles from a data source whose terms permit your use."
+stocks = {
+    "Apple": "AAPL",
+    "Microsoft": "MSFT",
+    "Nvidia": "NVDA",
+    "Amazon": "AMZN",
+    "Tesla": "TSLA",
+    "Alphabet": "GOOGL",
+    "Meta": "META",
+    "AMD": "AMD"
+}
+
+company = st.selectbox("Select a company", list(stocks))
+symbol = stocks[company]
+
+st.subheader("Trading settings")
+
+starting_cash = st.number_input(
+    "Virtual starting capital (USD)",
+    min_value=50.0,
+    value=250.0,
+    step=25.0
 )
 
-with st.sidebar:
-    st.header("Simulation settings")
-    starting_cash = st.number_input("Starting cash (£)", min_value=50.0, value=250.0, step=25.0)
-    fast = st.number_input("Fast SMA", min_value=2, max_value=50, value=9)
-    slow = st.number_input("Slow SMA", min_value=3, max_value=200, value=21)
-    risk_pct = st.slider("Risk budget per trade (%)", 0.1, 1.0, 0.5, 0.1)
-    stop_pct = st.slider("Stop distance (%)", 0.5, 5.0, 2.0, 0.25)
-    fee_pct = st.number_input("Estimated fee per side (%)", min_value=0.0, value=0.0, step=0.01)
-    slippage_pct = st.number_input("Estimated slippage per side (%)", min_value=0.0, value=0.05, step=0.01)
+fast = st.slider("Fast moving average", 2, 30, 9)
+slow = st.slider("Slow moving average", 10, 80, 21)
 
-if uploaded is not None:
-    data = pd.read_csv(uploaded)
-else:
-    st.info("Upload a CSV to run the first backtest. A sample CSV is included in the project ZIP.")
-    data = pd.read_csv("data/sample_ohlcv.csv")
+risk = st.slider(
+    "Risk budget per trade (%)",
+    0.1, 2.0, 0.5, 0.1
+)
 
-if st.button("Run paper backtest", type="primary"):
+stop = st.slider(
+    "Stop loss distance (%)",
+    0.5, 10.0, 2.0, 0.5
+)
+
+fee = st.number_input(
+    "Estimated fee per side (%)",
+    min_value=0.0,
+    value=0.0,
+    step=0.01
+)
+
+slippage = st.number_input(
+    "Estimated slippage per side (%)",
+    min_value=0.0,
+    value=0.05,
+    step=0.01
+)
+
+if st.button("Analyse stock", type="primary"):
+
     try:
+        with st.spinner("Retrieving market data..."):
+            data = get_stock_data(symbol)
+
+        st.success(f"{company} market data loaded")
+
+        st.metric(
+            "Latest available daily close",
+            f"${data['close'].iloc[-1]:.2f}"
+        )
+
+        st.caption(
+            f"Data date: {data['date'].iloc[-1].date()}"
+        )
+
         result = run_backtest(
             data=data,
             starting_cash=starting_cash,
             fast=fast,
             slow=slow,
-            risk_pct=risk_pct / 100,
-            stop_pct=stop_pct / 100,
-            fee_pct=fee_pct / 100,
-            slippage_pct=slippage_pct / 100,
+            risk_pct=risk / 100,
+            stop_pct=stop / 100,
+            fee_pct=fee / 100,
+            slippage_pct=slippage / 100
         )
+
         metrics = result["metrics"]
-        cols = st.columns(4)
-        cols[0].metric("Ending equity", f"£{metrics['ending_equity']:.2f}")
-        cols[1].metric("Net return", f"{metrics['net_return_pct']:.2f}%")
-        cols[2].metric("Max drawdown", f"{metrics['max_drawdown_pct']:.2f}%")
-        cols[3].metric("Closed trades", str(metrics["closed_trades"]))
 
-        st.subheader("Equity curve")
-        st.line_chart(result["equity"].set_index("date")["equity"])
+        st.subheader("Backtest performance")
 
-        st.subheader("Price and moving averages")
-        chart = result["indicators"].set_index("date")[["close", "sma_fast", "sma_slow"]]
-        st.line_chart(chart)
+        st.metric(
+            "Ending equity",
+            f"${metrics['ending_equity']:.2f}"
+        )
 
-        st.subheader("Trade log")
-        if result["trades"].empty:
-            st.write("No completed trades under these settings.")
-        else:
-            st.dataframe(result["trades"], use_container_width=True)
+        st.metric(
+            "Net return",
+            f"{metrics['net_return_pct']:.2f}%"
+        )
+
+        st.metric(
+            "Maximum drawdown",
+            f"{metrics['max_drawdown_pct']:.2f}%"
+        )
+
+        st.metric(
+            "Closed trades",
+            metrics["closed_trades"]
+        )
+
+        st.subheader("Portfolio performance")
+
+        st.line_chart(
+            result["equity"].set_index("date")["equity"]
+        )
+
+        st.subheader("Stock price and indicators")
+
+        indicators = result["indicators"]
+
+        st.line_chart(
+            indicators.set_index("date")[
+                ["close", "sma_fast", "sma_slow"]
+            ]
+        )
+
+        st.subheader("Simulated trade history")
+
+        st.dataframe(result["trades"])
 
         st.caption(
-            "Backtests are hypothetical. They can be misleading due to overfitting, "
-            "data quality, survivorship bias, market impact, spreads, taxes and execution differences."
+            "Historical simulation only. Results do not "
+            "predict future profits."
         )
-    except Exception as exc:
-        st.error(f"Could not run backtest: {exc}")
+
+    except Exception:
+        st.error(
+            "Analysis failed. Check your API key, "
+            "API limits and trading settings."
+        )
