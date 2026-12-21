@@ -17,7 +17,10 @@ db = require_login()
 from portfolio_ui import show_portfolio
 from trade_ui import show_trade_controls
 from autonomous_agent import run_agent
-from execution_engine import preview_execution
+from execution_engine import (
+    preview_execution,
+    queue_planned_trades
+)
 st.header("My Virtual Portfolio")
 
 try:
@@ -495,3 +498,58 @@ if st.button("Run Automatic Trading Cycle"):
         st.error(
             f"Trading cycle failed: {type(e).__name__}"
         )
+
+st.divider()
+
+st.header("Paper Order Scheduling")
+
+st.info(
+    "Simulation only. No real money is used."
+)
+
+if st.button("Schedule Paper Orders"):
+
+    try:
+        with st.spinner("Evaluating opportunities..."):
+
+            result = preview_execution(db)
+
+            queued = queue_planned_trades(
+                db, result
+            )
+
+        if queued:
+            st.success(
+                "Orders scheduled: "
+                + ", ".join(queued)
+            )
+        else:
+            st.info(
+                "No new qualifying orders."
+            )
+
+    except Exception as e:
+        st.error(
+            f"Scheduling failed: {type(e).__name__}"
+        )
+
+st.subheader("Pending Paper Orders")
+
+try:
+
+    orders = db.rpc(
+        "get_pending_orders", {}
+    ).execute().data or []
+
+    if orders:
+        st.dataframe(
+            pd.DataFrame(orders),
+            hide_index=True
+        )
+    else:
+        st.info("No pending orders.")
+
+except Exception as e:
+    st.error(
+        f"Unable to load orders: {type(e).__name__}"
+    )
