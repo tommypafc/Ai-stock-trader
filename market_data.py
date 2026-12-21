@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 
 
-@st.cache_data(ttl=3600, show_spinner=False)
+@st.cache_data(ttl=14400, show_spinner=False)
 def get_stock_data(symbol):
 
     symbol = symbol.strip().upper()
