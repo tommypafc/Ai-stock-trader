@@ -425,3 +425,84 @@ def process_paper_purchases(db, session):
         })
 
     return activity
+
+def run_daily_cycle(db):
+
+    token = db.rpc(
+        "acquire_agent_lock", {}
+    ).execute().data
+
+    if not token:
+        raise ValueError(
+            "Another trading cycle is running"
+        )
+
+    try:
+
+        session = latest_completed_session()
+
+        cycles = db.rpc(
+            "get_agent_cycles", {}
+        ).execute().data or []
+
+        for cycle in cycles:
+
+            if (
+                cycle["session_date"] == session
+                and cycle["status"] == "COMPLETED"
+            ):
+                return {
+                    "session": session,
+                    "status": "ALREADY COMPLETED"
+                }
+
+        result = preview_execution(db)
+
+        scan = result["scan"]
+
+        expected = {
+            "AAPL", "MSFT", "NVDA", "AMZN",
+            "TSLA", "GOOGL", "META", "AMD"
+        }
+
+        if len(scan) != len(expected):
+            raise ValueError(
+                "Incomplete market scan"
+            )
+
+        if set(scan["Stock"]) != expected:
+            raise ValueError(
+                "Missing stock data"
+            )
+
+        if not scan["Status"].eq("OK").all():
+            raise ValueError(
+                "Market data incomplete"
+            )
+
+        if not scan["Data date"].eq(session).all():
+            raise ValueError(
+                "Outdated market data"
+            )
+
+        return {
+            "session": session,
+            "status": "READY FOR PAPER EXECUTION",
+            "stocks_scanned": len(scan),
+            "proposed_trades": len(
+                result["planned_trades"]
+            ),
+            "execution_actions": result[
+                "execution_actions"
+            ],
+            "planned_trades": result[
+                "planned_trades"
+            ]
+        }
+
+    finally:
+
+        db.rpc(
+            "release_agent_lock",
+            {"p_token": token}
+        ).execute()
