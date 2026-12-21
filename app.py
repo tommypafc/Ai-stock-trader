@@ -10,9 +10,11 @@ st.set_page_config(
 )
 
 from auth import require_login
+from auth import require_login
+from portfolio_ui import show_portfolio
 
 db = require_login()
-
+from portfolio_ui import show_portfolio
 st.header("My Virtual Portfolio")
 
 try:
