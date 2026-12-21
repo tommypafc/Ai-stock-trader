@@ -17,6 +17,7 @@ db = require_login()
 from portfolio_ui import show_portfolio
 from trade_ui import show_trade_controls
 from autonomous_agent import run_agent
+from execution_engine import preview_execution
 st.header("My Virtual Portfolio")
 
 try:
@@ -442,3 +443,55 @@ if "agent_result" in st.session_state:
         )
 
     st.success("Agent analysis cycle completed.")
+
+st.divider()
+
+st.header("Automatic Execution Centre")
+
+st.info(
+    "Preview mode - no trades executed."
+)
+
+if st.button("Run Automatic Trading Cycle"):
+
+    try:
+        with st.spinner("Running trading cycle..."):
+
+            result = preview_execution(db)
+
+        st.success("Trading cycle completed")
+
+        st.write(
+            "Completed session:",
+            result["session"]
+        )
+
+        st.write(
+            "Next trading session:",
+            result["next_session"]
+        )
+
+        st.subheader("Position Management")
+
+        if result["execution_actions"].empty:
+            st.info("No existing orders to process.")
+        else:
+            st.dataframe(
+                result["execution_actions"],
+                hide_index=True
+            )
+
+        st.subheader("Proposed New Trades")
+
+        if result["planned_trades"].empty:
+            st.info("No qualifying opportunities.")
+        else:
+            st.dataframe(
+                result["planned_trades"],
+                hide_index=True
+            )
+
+    except Exception as e:
+        st.error(
+            f"Trading cycle failed: {type(e).__name__}"
+        )
