@@ -315,3 +315,113 @@ def queue_planned_trades(db, result):
             queued.append(trade["Stock"])
 
     return queued
+
+def process_paper_positions(db, session):
+
+    if session != latest_completed_session():
+        raise ValueError("Invalid completed session")
+
+    positions = get_open_positions(db)
+
+    activity = []
+
+    for position in positions:
+
+        if not position.get("managed_by_agent"):
+            continue
+
+        symbol = position["symbol"]
+
+        bar = get_session_bar(symbol, session)
+
+        if bar is None:
+            raise ValueError(
+                f"Missing market data for {symbol}"
+            )
+
+        entry = position.get("entry_session")
+
+        previous = position.get(
+            "last_processed_session"
+        )
+
+        if previous and previous >= session:
+            continue
+
+        expected = (
+            next_trading_session(previous)
+            if previous else entry
+        )
+
+        if expected != session:
+            raise ValueError(
+                f"Missed trading session for {symbol}"
+            )
+
+        response = db.rpc(
+            "process_agent_exit",
+            {
+                "p_position_id": position["id"],
+                "p_session": session
+            }
+        ).execute()
+
+        activity.append({
+            "Stock": symbol,
+            "Action": response.data
+        })
+
+    return activity
+
+
+def process_paper_purchases(db, session):
+
+    if session != latest_completed_session():
+        raise ValueError("Invalid completed session")
+
+    orders = db.rpc(
+        "get_pending_orders", {}
+    ).execute().data or []
+
+    activity = []
+
+    for order in orders:
+
+        if order["execution_date"] < session:
+            raise ValueError(
+                "Missed pending order session"
+            )
+
+        if order["execution_date"] != session:
+            continue
+
+        symbol = order["symbol"]
+
+        bar = get_session_bar(symbol, session)
+
+        if bar is None:
+            raise ValueError(
+                f"Missing market data for {symbol}"
+            )
+
+        response = db.rpc(
+            "execute_paper_order",
+            {
+                "p_order_id": order["id"],
+                "p_session_date": session,
+                "p_open_price": bar["open"]
+            }
+        ).execute()
+
+        activity.append({
+            "Stock": symbol,
+            "Action": (
+                "PAPER BUY"
+                if response.data is not None
+                else "ORDER CANCELLED"
+            ),
+            "Price": bar["open"],
+            "Position ID": response.data
+        })
+
+    return activity
