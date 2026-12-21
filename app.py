@@ -9,8 +9,7 @@ st.set_page_config(
 from auth import require_login
 
 db = require_login()
-
-    page_title="AI Stock Trader V2",
+ page_title="AI Stock Trader V2",
     page_icon="📈",
     layout="wide"
 )
