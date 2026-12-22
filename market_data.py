@@ -100,12 +100,46 @@ def save_prices(db, symbol, df):
         ).execute()
 
 
+def reserve_api_request(db):
+
+    blocked_until = st.session_state.get(
+        "_api_blocked_until", 0
+    )
+
+    if time.time() < blocked_until:
+        raise ValueError(
+            "Market data provider temporarily blocked. "
+            "Try again later."
+        )
+
+    response = db.rpc(
+        "reserve_market_api_request", {}
+    ).execute()
+
+    if response.data is not True:
+        raise ValueError(
+            "Daily API safety allowance reached. "
+            "No additional requests will be made."
+        )
+
+
 def download_prices(symbol):
 
+    db = st.session_state.get("_market_db")
+
+    if db is None:
+        raise ValueError(
+            "Market database not configured"
+        )
+
     if "ALPHA_VANTAGE_API_KEY" not in st.secrets:
-        raise ValueError("API key missing from Secrets")
+        raise ValueError(
+            "API key missing from Secrets"
+        )
 
     api_key = st.secrets["ALPHA_VANTAGE_API_KEY"]
+
+    reserve_api_request(db)
 
     params = urllib.parse.urlencode({
         "function": "TIME_SERIES_DAILY",
@@ -114,7 +148,10 @@ def download_prices(symbol):
         "apikey": api_key
     })
 
-    url = "https://www.alphavantage.co/query?" + params
+    url = (
+        "https://www.alphavantage.co/query?"
+        + params
+    )
 
     time.sleep(2)
 
@@ -142,21 +179,41 @@ def download_prices(symbol):
         ).lower()
 
         if any(word in message for word in [
-            "rate limit", "frequency", "requests per",
-            "call limit", "calls per"
+            "rate limit",
+            "frequency",
+            "requests per",
+            "call limit",
+            "calls per"
         ]):
-            raise ValueError("API request limit reached")
+
+            st.session_state[
+                "_api_blocked_until"
+            ] = time.time() + 3600
+
+            raise ValueError(
+                "API request limit reached. "
+                "Requests paused for one hour "
+                "in this session."
+            )
 
         if "premium" in message:
-            raise ValueError("API subscription restriction")
+            raise ValueError(
+                "API subscription restriction"
+            )
 
         if "api key" in message or "apikey" in message:
-            raise ValueError("API key or access issue")
+            raise ValueError(
+                "API key or access issue"
+            )
 
         if "Error Message" in result:
-            raise ValueError("Invalid market data request")
+            raise ValueError(
+                "Invalid market data request"
+            )
 
-        raise ValueError("Market data unavailable")
+        raise ValueError(
+            "Market data unavailable"
+        )
 
     rows = []
 
@@ -174,8 +231,10 @@ def download_prices(symbol):
         }
 
         prices = [
-            row["open"], row["high"],
-            row["low"], row["close"]
+            row["open"],
+            row["high"],
+            row["low"],
+            row["close"]
         ]
 
         if not all(
@@ -195,7 +254,9 @@ def download_prices(symbol):
         rows.append(row)
 
     if not rows:
-        raise ValueError("No valid market data")
+        raise ValueError(
+            "No valid market data"
+        )
 
     df = pd.DataFrame(rows)
 
@@ -216,12 +277,16 @@ def get_stock_data(symbol):
     ]
 
     if symbol not in allowed:
-        raise ValueError("Unsupported stock")
+        raise ValueError(
+            "Unsupported stock"
+        )
 
     db = st.session_state.get("_market_db")
 
     if db is None:
-        raise ValueError("Market database not configured")
+        raise ValueError(
+            "Market database not configured"
+        )
 
     session = expected_market_session()
 
@@ -231,7 +296,9 @@ def get_stock_data(symbol):
 
     if not saved.empty:
 
-        latest = str(saved["date"].iloc[-1].date())
+        latest = str(
+            saved["date"].iloc[-1].date()
+        )
 
         if latest == session and len(saved) >= 22:
             return saved
@@ -243,16 +310,24 @@ def get_stock_data(symbol):
     ].copy()
 
     if df.empty:
-        raise ValueError("No completed market data")
+        raise ValueError(
+            "No completed market data"
+        )
 
     save_prices(db, symbol, df)
 
-    latest = str(df["date"].iloc[-1].date())
+    latest = str(
+        df["date"].iloc[-1].date()
+    )
 
     if latest != session:
-        raise ValueError("Latest market session unavailable")
+        raise ValueError(
+            "Latest market session unavailable"
+        )
 
     if len(df) < 22:
-        raise ValueError("Insufficient market history")
+        raise ValueError(
+            "Insufficient market history"
+        )
 
     return df.reset_index(drop=True)
