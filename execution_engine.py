@@ -441,6 +441,14 @@ def run_daily_cycle(db):
 
         session = latest_completed_session()
 
+        settings = db.rpc(
+            "get_agent_settings", {}
+        ).execute().data
+
+        enabled = settings.get(
+            "auto_execution_enabled", False
+        )
+
         cycles = db.rpc(
             "get_agent_cycles", {}
         ).execute().data or []
@@ -485,20 +493,27 @@ def run_daily_cycle(db):
                 "Outdated market data"
             )
 
-        return {
-            "session": session,
-            "status": "READY FOR PAPER EXECUTION",
-            "stocks_scanned": len(scan),
-            "proposed_trades": len(
-                result["planned_trades"]
-            ),
-            "execution_actions": result[
-                "execution_actions"
-            ],
-            "planned_trades": result[
-                "planned_trades"
-            ]
-        }
+        if not enabled:
+
+            return {
+                "session": session,
+                "status": "EXECUTION DISABLED",
+                "stocks_scanned": len(scan),
+                "proposed_trades": len(
+                    result["planned_trades"]
+                ),
+                "execution_actions": result[
+                    "execution_actions"
+                ],
+                "planned_trades": result[
+                    "planned_trades"
+                ]
+            }
+
+        raise ValueError(
+            "Automatic execution awaiting "
+            "final recovery integration"
+        )
 
     finally:
 
