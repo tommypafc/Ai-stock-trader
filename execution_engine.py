@@ -391,11 +391,15 @@ def process_paper_positions(db, session):
 
     return activity
 
-
 def process_paper_purchases(db, session):
 
     if session != latest_completed_session():
         raise ValueError("Invalid completed session")
+
+    expired = db.rpc(
+        "expire_paper_orders",
+        {"p_session": session}
+    ).execute().data
 
     orders = db.rpc(
         "get_pending_orders", {}
@@ -403,12 +407,13 @@ def process_paper_purchases(db, session):
 
     activity = []
 
-    for order in orders:
+    if expired:
+        activity.append({
+            "Action": "ORDERS EXPIRED",
+            "Count": expired
+        })
 
-        if order["execution_date"] < session:
-            raise ValueError(
-                "Missed pending order session"
-            )
+    for order in orders:
 
         if order["execution_date"] != session:
             continue
@@ -433,6 +438,7 @@ def process_paper_purchases(db, session):
 
         activity.append({
             "Stock": symbol,
+            "Session": session,
             "Action": (
                 "PAPER BUY"
                 if response.data is not None
@@ -443,6 +449,7 @@ def process_paper_purchases(db, session):
         })
 
     return activity
+
 
 def run_daily_cycle(db):
 
