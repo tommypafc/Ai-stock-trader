@@ -8,8 +8,15 @@ import pandas as pd
 import streamlit as st
 import exchange_calendars as xcals
 
+from backup_data import download_backup_prices
+
 
 CALENDAR = xcals.get_calendar("XNYS")
+
+ALLOWED_STOCKS = [
+    "AAPL", "MSFT", "NVDA", "AMZN",
+    "TSLA", "GOOGL", "META", "AMD"
+]
 
 
 def configure_market_data(db):
@@ -51,9 +58,7 @@ def read_saved_prices(db, symbol, session):
     if not rows:
         return pd.DataFrame()
 
-    df = pd.DataFrame(rows)
-
-    df = df.rename(
+    df = pd.DataFrame(rows).rename(
         columns={"trading_date": "date"}
     )
 
@@ -71,7 +76,9 @@ def read_saved_prices(db, symbol, session):
     ).reset_index(drop=True)
 
 
-def save_prices(db, symbol, df):
+def save_prices(
+    db, symbol, df, provider="unknown"
+):
 
     rows = []
 
@@ -87,6 +94,7 @@ def save_prices(db, symbol, df):
             "low": float(row["low"]),
             "close": float(row["close"]),
             "volume": int(row["volume"]),
+            "data_provider": provider,
             "downloaded_at": (
                 pd.Timestamp.now(tz="UTC").isoformat()
             )
@@ -96,7 +104,8 @@ def save_prices(db, symbol, df):
 
         db.table("market_prices").upsert(
             rows,
-            on_conflict="symbol,trading_date"
+            on_conflict="symbol,trading_date",
+            ignore_duplicates=True
         ).execute()
 
 
@@ -107,9 +116,9 @@ def reserve_api_request(db):
     )
 
     if time.time() < blocked_until:
+
         raise ValueError(
-            "Market data provider temporarily blocked. "
-            "Try again later."
+            "Market data provider temporarily blocked"
         )
 
     response = db.rpc(
@@ -117,9 +126,9 @@ def reserve_api_request(db):
     ).execute()
 
     if response.data is not True:
+
         raise ValueError(
-            "Daily API safety allowance reached. "
-            "No additional requests will be made."
+            "Daily API safety allowance reached"
         )
 
 
@@ -133,11 +142,10 @@ def download_prices(symbol):
         )
 
     if "ALPHA_VANTAGE_API_KEY" not in st.secrets:
+
         raise ValueError(
             "API key missing from Secrets"
         )
-
-    api_key = st.secrets["ALPHA_VANTAGE_API_KEY"]
 
     reserve_api_request(db)
 
@@ -145,7 +153,9 @@ def download_prices(symbol):
         "function": "TIME_SERIES_DAILY",
         "symbol": symbol,
         "outputsize": "compact",
-        "apikey": api_key
+        "apikey": st.secrets[
+            "ALPHA_VANTAGE_API_KEY"
+        ]
     })
 
     url = (
@@ -191,24 +201,19 @@ def download_prices(symbol):
             ] = time.time() + 3600
 
             raise ValueError(
-                "API request limit reached. "
-                "Requests paused for one hour "
-                "in this session."
+                "API request limit reached"
             )
 
         if "premium" in message:
+
             raise ValueError(
                 "API subscription restriction"
             )
 
         if "api key" in message or "apikey" in message:
+
             raise ValueError(
                 "API key or access issue"
-            )
-
-        if "Error Message" in result:
-            raise ValueError(
-                "Invalid market data request"
             )
 
         raise ValueError(
@@ -221,69 +226,105 @@ def download_prices(symbol):
         "Time Series (Daily)"
     ].items():
 
-        row = {
+        rows.append({
             "date": date,
             "open": float(values["1. open"]),
             "high": float(values["2. high"]),
             "low": float(values["3. low"]),
             "close": float(values["4. close"]),
             "volume": int(values["5. volume"])
-        }
+        })
 
-        prices = [
-            row["open"],
-            row["high"],
-            row["low"],
-            row["close"]
-        ]
+    return pd.DataFrame(rows)
 
-        if not all(
-            math.isfinite(v) and v > 0
-            for v in prices
-        ):
-            continue
 
-        if not (
-            row["low"] <= row["open"] <= row["high"]
-            and
-            row["low"] <= row["close"] <= row["high"]
-            and row["volume"] >= 0
-        ):
-            continue
+def validate_prices(df, session):
 
-        rows.append(row)
+    if df.empty:
 
-    if not rows:
         raise ValueError(
             "No valid market data"
         )
 
-    df = pd.DataFrame(rows)
+    df = df.copy()
 
     df["date"] = pd.to_datetime(df["date"])
 
-    return df.sort_values(
-        "date"
-    ).reset_index(drop=True)
+    df = df[
+        df["date"] <= pd.Timestamp(session)
+    ]
+
+    for column in [
+        "open", "high", "low", "close", "volume"
+    ]:
+
+        df[column] = pd.to_numeric(
+            df[column], errors="coerce"
+        )
+
+    df = df.dropna()
+
+    for column in [
+        "open", "high", "low", "close"
+    ]:
+
+        df = df[
+            df[column].map(math.isfinite)
+            & (df[column] > 0)
+        ]
+
+    df = df[
+        (df["low"] <= df["open"])
+        & (df["open"] <= df["high"])
+        & (df["low"] <= df["close"])
+        & (df["close"] <= df["high"])
+        & (df["volume"] >= 0)
+        & df["volume"].map(math.isfinite)
+    ]
+
+    df = df.drop_duplicates(
+        subset=["date"]
+    ).sort_values("date")
+
+    if len(df) < 22:
+
+        raise ValueError(
+            "Insufficient market history"
+        )
+
+    expected_dates = CALENDAR.sessions_in_range(
+        df["date"].iloc[0],
+        pd.Timestamp(session)
+    )
+
+    actual_dates = [
+        str(d.date()) for d in df["date"]
+    ]
+
+    if actual_dates != [
+        str(d.date()) for d in expected_dates
+    ]:
+
+        raise ValueError(
+            "Latest market session unavailable "
+            "or incomplete history"
+        )
+
+    return df.reset_index(drop=True)
 
 
 def get_stock_data(symbol):
 
     symbol = symbol.strip().upper()
 
-    allowed = [
-        "AAPL", "MSFT", "NVDA", "AMZN",
-        "TSLA", "GOOGL", "META", "AMD"
-    ]
+    if symbol not in ALLOWED_STOCKS:
 
-    if symbol not in allowed:
-        raise ValueError(
-            "Unsupported stock"
-        )
+        raise ValueError("Unsupported stock")
 
     db = st.session_state.get("_market_db")
 
     if db is None:
+
         raise ValueError(
             "Market database not configured"
         )
@@ -294,40 +335,79 @@ def get_stock_data(symbol):
         db, symbol, session
     )
 
+    try:
+
+        return validate_prices(saved, session)
+
+    except ValueError:
+
+        pass
+
+    try:
+
+        df = validate_prices(
+            download_prices(symbol),
+            session
+        )
+
+        provider = "alpha_vantage"
+
+    except ValueError:
+
+        last_request = st.session_state.get(
+            "_backup_last_request", 0
+        )
+
+        wait = 9 - (time.time() - last_request)
+
+        if wait > 0:
+            time.sleep(wait)
+
+        st.session_state[
+            "_backup_last_request"
+        ] = time.time()
+
+        df = validate_prices(
+            download_backup_prices(symbol),
+            session
+        )
+
+        provider = "twelve_data"
+
     if not saved.empty:
 
-        latest = str(
-            saved["date"].iloc[-1].date()
+        overlap = saved.merge(
+            df,
+            on="date",
+            suffixes=("_old", "_new")
         )
 
-        if latest == session and len(saved) >= 22:
-            return saved
+        if overlap.empty:
 
-    df = download_prices(symbol)
+            raise ValueError(
+                "Market data consistency check failed"
+            )
 
-    df = df[
-        df["date"] <= pd.Timestamp(session)
-    ].copy()
+        for column in [
+            "open", "high", "low", "close"
+        ]:
 
-    if df.empty:
-        raise ValueError(
-            "No completed market data"
-        )
+            difference = (
+                overlap[column + "_new"]
+                / overlap[column + "_old"] - 1
+            ).abs()
 
-    save_prices(db, symbol, df)
+            if (difference > 0.005).any():
 
-    latest = str(
-        df["date"].iloc[-1].date()
+                raise ValueError(
+                    "Market data consistency check failed"
+                )
+
+    save_prices(
+        db, symbol, df, provider
     )
 
-    if latest != session:
-        raise ValueError(
-            "Latest market session unavailable"
-        )
-
-    if len(df) < 22:
-        raise ValueError(
-            "Insufficient market history"
-        )
-
-    return df.reset_index(drop=True)
+    return validate_prices(
+        read_saved_prices(db, symbol, session),
+        session
+    )
