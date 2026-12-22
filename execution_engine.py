@@ -332,44 +332,62 @@ def process_paper_positions(db, session):
 
         symbol = position["symbol"]
 
-        bar = get_session_bar(symbol, session)
-
-        if bar is None:
-            raise ValueError(
-                f"Missing market data for {symbol}"
-            )
-
         entry = position.get("entry_session")
 
         previous = position.get(
             "last_processed_session"
         )
 
-        if previous and previous >= session:
-            continue
+        if not entry:
+            raise ValueError(
+                f"Missing entry session for {symbol}"
+            )
 
-        expected = (
+        current = (
             next_trading_session(previous)
             if previous else entry
         )
 
-        if expected != session:
-            raise ValueError(
-                f"Missed trading session for {symbol}"
+        while current <= session:
+
+            bar = get_session_bar(
+                symbol, current
             )
 
-        response = db.rpc(
-            "process_agent_exit",
-            {
-                "p_position_id": position["id"],
-                "p_session": session
-            }
-        ).execute()
+            if bar is None:
+                raise ValueError(
+                    f"Missing market data for "
+                    f"{symbol} on {current}"
+                )
 
-        activity.append({
-            "Stock": symbol,
-            "Action": response.data
-        })
+            response = db.rpc(
+                "process_agent_exit",
+                {
+                    "p_position_id": position["id"],
+                    "p_session": current
+                }
+            ).execute()
+
+            action = response.data
+
+            activity.append({
+                "Stock": symbol,
+                "Session": current,
+                "Action": action
+            })
+
+            if action not in (
+                "HOLD",
+                "ALREADY PROCESSED"
+            ):
+                break
+
+            if current == session:
+                break
+
+            current = next_trading_session(
+                current
+            )
 
     return activity
 
