@@ -1,4 +1,4 @@
-
+import json
 import math
 import pandas as pd
 import exchange_calendars as xcals
@@ -9,6 +9,11 @@ from autonomous_agent import run_agent
 
 
 CALENDAR = xcals.get_calendar("XNYS")
+
+STOCKS = {
+    "AAPL", "MSFT", "NVDA", "AMZN",
+    "TSLA", "GOOGL", "META", "AMD"
+}
 
 
 def latest_completed_session():
@@ -32,11 +37,32 @@ def latest_completed_session():
 
 def next_trading_session(session):
 
-    next_session = CALENDAR.next_session(
-        pd.Timestamp(session)
+    return str(
+        CALENDAR.next_session(
+            pd.Timestamp(session)
+        ).date()
     )
 
-    return str(next_session.date())
+
+def previous_trading_session(session):
+
+    return str(
+        CALENDAR.previous_session(
+            pd.Timestamp(session)
+        ).date()
+    )
+
+
+def execution_enabled(db):
+
+    settings = db.rpc(
+        "get_agent_settings", {}
+    ).execute().data
+
+    return bool(
+        settings and
+        settings.get("auto_execution_enabled")
+    )
 
 
 def get_session_bar(symbol, session):
@@ -75,6 +101,36 @@ def get_session_bar(symbol, session):
     return bar
 
 
+def require_session_bar(symbol, session):
+
+    bar = get_session_bar(symbol, session)
+
+    if bar is None:
+        raise ValueError(
+            f"Missing market data for "
+            f"{symbol} on {session}"
+        )
+
+    return bar
+
+
+def validate_scan(result, session):
+
+    scan = result["scan"]
+
+    if len(scan) != len(STOCKS):
+        raise ValueError("Incomplete market scan")
+
+    if set(scan["Stock"]) != STOCKS:
+        raise ValueError("Missing stock data")
+
+    if not scan["Status"].eq("OK").all():
+        raise ValueError("Market data incomplete")
+
+    if not scan["Data date"].eq(session).all():
+        raise ValueError("Outdated market data")
+
+
 def evaluate_exit(position, bar):
 
     stop = float(position["stop_loss"])
@@ -98,7 +154,6 @@ def evaluate_exit(position, bar):
 def preview_execution(db):
 
     session = latest_completed_session()
-    next_session = next_trading_session(session)
 
     positions = get_open_positions(db)
 
@@ -110,31 +165,27 @@ def preview_execution(db):
 
     for position in positions:
 
+        if not position.get("managed_by_agent"):
+            continue
+
         symbol = position["symbol"]
 
+        entry = position.get("entry_session")
+        previous = position.get(
+            "last_processed_session"
+        )
+
+        if not entry or entry > session:
+            continue
+
+        if previous and previous >= session:
+            continue
+
         try:
-            opened = pd.Timestamp(
-                position["opened_at"]
-            )
 
-            if opened.tzinfo is None:
-                opened = opened.tz_localize("UTC")
-
-            opened_date = str(
-                opened.tz_convert(
-                    "America/New_York"
-                ).date()
-            )
-
-            if opened_date >= session:
-                continue
-
-            bar = get_session_bar(
+            bar = require_session_bar(
                 symbol, session
             )
-
-            if bar is None:
-                continue
 
             price, reason = evaluate_exit(
                 position, bar
@@ -154,11 +205,12 @@ def preview_execution(db):
                 "Reason": reason
             })
 
-        except Exception:
+        except Exception as error:
+
             actions.append({
                 "Stock": symbol,
                 "Action": "SKIP",
-                "Reason": "Position data unavailable"
+                "Reason": str(error)
             })
 
     for order in pending:
@@ -180,12 +232,10 @@ def preview_execution(db):
             continue
 
         try:
-            bar = get_session_bar(
+
+            bar = require_session_bar(
                 symbol, session
             )
-
-            if bar is None:
-                continue
 
             reference = float(
                 order["reference_price"]
@@ -210,46 +260,40 @@ def preview_execution(db):
                 )
             })
 
-        except Exception:
+        except Exception as error:
+
             actions.append({
                 "Stock": symbol,
                 "Action": "SKIP",
-                "Reason": "Market data unavailable"
+                "Reason": str(error)
             })
 
     result = run_agent(db, session)
 
     result["session"] = session
-    result["next_session"] = next_session
-    result["execution_actions"] = pd.DataFrame(
-        actions
+
+    result["next_session"] = (
+        next_trading_session(session)
+    )
+
+    result["execution_actions"] = (
+        pd.DataFrame(actions)
     )
 
     return result
 
+
 def queue_planned_trades(db, result):
-    scan = result["scan"]
 
-    expected = {
-        "AAPL", "MSFT", "NVDA", "AMZN",
-        "TSLA", "GOOGL", "META", "AMD"
-    }
+    if not execution_enabled(db):
+        raise ValueError(
+            "Automatic paper execution is disabled"
+        )
 
-    if len(scan) != len(expected):
-        raise ValueError("Incomplete market scan")
-
-    if set(scan["Stock"]) != expected:
-        raise ValueError("Missing stock data")
-
-    if not scan["Status"].eq("OK").all():
-        raise ValueError("Market data incomplete")
-
-    if not scan["Data date"].eq(
-        result["session"]
-    ).all():
-        raise ValueError("Outdated market data")
     session = result["session"]
     next_session = result["next_session"]
+
+    validate_scan(result, session)
 
     if session != latest_completed_session():
         raise ValueError("Outdated trading session")
@@ -261,7 +305,9 @@ def queue_planned_trades(db, result):
         "starting_balance"
     ).eq("id", 1).single().execute().data
 
-    capital = float(portfolio["starting_balance"])
+    capital = float(
+        portfolio["starting_balance"]
+    )
 
     queued = []
 
@@ -270,10 +316,23 @@ def queue_planned_trades(db, result):
     ):
 
         price = float(trade["Reference price"])
-
         stop = float(trade["Reference stop"])
-
         target = float(trade["Reference target"])
+
+        investment = float(
+            trade["Planned investment"]
+        )
+
+        if not all(
+            math.isfinite(v)
+            for v in [
+                price, stop, target, investment
+            ]
+        ):
+            continue
+
+        if not 0 < stop < price < target:
+            continue
 
         stop_pct = max(
             0.02, (price - stop) / price
@@ -287,7 +346,7 @@ def queue_planned_trades(db, result):
             continue
 
         amount = min(
-            float(trade["Planned investment"]),
+            investment,
             capital * 0.005 / stop_pct,
             capital * 0.25
         )
@@ -316,9 +375,10 @@ def queue_planned_trades(db, result):
 
     return queued
 
+
 def process_paper_positions(db, session):
 
-    if session != latest_completed_session():
+    if session > latest_completed_session():
         raise ValueError("Invalid completed session")
 
     positions = get_open_positions(db)
@@ -343,6 +403,9 @@ def process_paper_positions(db, session):
                 f"Missing entry session for {symbol}"
             )
 
+        if previous and previous >= session:
+            continue
+
         current = (
             next_trading_session(previous)
             if previous else entry
@@ -350,15 +413,9 @@ def process_paper_positions(db, session):
 
         while current <= session:
 
-            bar = get_session_bar(
+            require_session_bar(
                 symbol, current
             )
-
-            if bar is None:
-                raise ValueError(
-                    f"Missing market data for "
-                    f"{symbol} on {current}"
-                )
 
             response = db.rpc(
                 "process_agent_exit",
@@ -391,27 +448,29 @@ def process_paper_positions(db, session):
 
     return activity
 
+
 def process_paper_purchases(db, session):
 
     if session != latest_completed_session():
         raise ValueError("Invalid completed session")
+
+    activity = []
 
     expired = db.rpc(
         "expire_paper_orders",
         {"p_session": session}
     ).execute().data
 
-    orders = db.rpc(
-        "get_pending_orders", {}
-    ).execute().data or []
-
-    activity = []
-
     if expired:
+
         activity.append({
             "Action": "ORDERS EXPIRED",
             "Count": expired
         })
+
+    orders = db.rpc(
+        "get_pending_orders", {}
+    ).execute().data or []
 
     for order in orders:
 
@@ -420,12 +479,9 @@ def process_paper_purchases(db, session):
 
         symbol = order["symbol"]
 
-        bar = get_session_bar(symbol, session)
-
-        if bar is None:
-            raise ValueError(
-                f"Missing market data for {symbol}"
-            )
+        bar = require_session_bar(
+            symbol, session
+        )
 
         response = db.rpc(
             "execute_paper_order",
@@ -451,6 +507,60 @@ def process_paper_purchases(db, session):
     return activity
 
 
+def validate_recovery_data(db, session):
+
+    positions = get_open_positions(db)
+
+    for position in positions:
+
+        if not position.get("managed_by_agent"):
+            continue
+
+        entry = position.get("entry_session")
+
+        previous = position.get(
+            "last_processed_session"
+        )
+
+        if not entry:
+            raise ValueError(
+                "Position entry session unavailable"
+            )
+
+        if previous and previous >= session:
+            continue
+
+        current = (
+            next_trading_session(previous)
+            if previous else entry
+        )
+
+        while current <= session:
+
+            require_session_bar(
+                position["symbol"], current
+            )
+
+            if current == session:
+                break
+
+            current = next_trading_session(
+                current
+            )
+
+    orders = db.rpc(
+        "get_pending_orders", {}
+    ).execute().data or []
+
+    for order in orders:
+
+        if order["execution_date"] == session:
+
+            require_session_bar(
+                order["symbol"], session
+            )
+
+
 def run_daily_cycle(db):
 
     token = db.rpc(
@@ -466,13 +576,7 @@ def run_daily_cycle(db):
 
         session = latest_completed_session()
 
-        settings = db.rpc(
-            "get_agent_settings", {}
-        ).execute().data
-
-        enabled = settings.get(
-            "auto_execution_enabled", False
-        )
+        enabled = execution_enabled(db)
 
         cycles = db.rpc(
             "get_agent_cycles", {}
@@ -484,46 +588,28 @@ def run_daily_cycle(db):
                 cycle["session_date"] == session
                 and cycle["status"] == "COMPLETED"
             ):
+
                 return {
                     "session": session,
-                    "status": "ALREADY COMPLETED"
+                    "status": "ALREADY COMPLETED",
+                    "stocks_scanned": 0,
+                    "proposed_trades": 0,
+                    "execution_actions": pd.DataFrame(),
+                    "planned_trades": pd.DataFrame()
                 }
 
         result = preview_execution(db)
 
-        scan = result["scan"]
-
-        expected = {
-            "AAPL", "MSFT", "NVDA", "AMZN",
-            "TSLA", "GOOGL", "META", "AMD"
-        }
-
-        if len(scan) != len(expected):
-            raise ValueError(
-                "Incomplete market scan"
-            )
-
-        if set(scan["Stock"]) != expected:
-            raise ValueError(
-                "Missing stock data"
-            )
-
-        if not scan["Status"].eq("OK").all():
-            raise ValueError(
-                "Market data incomplete"
-            )
-
-        if not scan["Data date"].eq(session).all():
-            raise ValueError(
-                "Outdated market data"
-            )
+        validate_scan(result, session)
 
         if not enabled:
 
             return {
                 "session": session,
                 "status": "EXECUTION DISABLED",
-                "stocks_scanned": len(scan),
+                "stocks_scanned": len(
+                    result["scan"]
+                ),
                 "proposed_trades": len(
                     result["planned_trades"]
                 ),
@@ -535,10 +621,97 @@ def run_daily_cycle(db):
                 ]
             }
 
-        raise ValueError(
-            "Automatic execution awaiting "
-            "final recovery integration"
+        validate_recovery_data(db, session)
+
+        activity = []
+
+        previous_session = (
+            previous_trading_session(session)
         )
+
+        activity.extend(
+            process_paper_positions(
+                db, previous_session
+            )
+        )
+
+        activity.extend(
+            process_paper_purchases(
+                db, session
+            )
+        )
+
+        activity.extend(
+            process_paper_positions(
+                db, session
+            )
+        )
+
+        result = run_agent(db, session)
+
+        result["session"] = session
+
+        result["next_session"] = (
+            next_trading_session(session)
+        )
+
+        validate_scan(result, session)
+
+        queued = queue_planned_trades(
+            db, result
+        )
+
+        for symbol in queued:
+
+            activity.append({
+                "Stock": symbol,
+                "Action": "ORDER SCHEDULED",
+                "Session": result["next_session"]
+            })
+
+        closed = sum(
+            1 for item in activity
+            if str(
+                item.get("Action", "")
+            ).startswith("Automatic")
+        )
+
+        details = json.dumps(
+            {
+                "session": session,
+                "activity": activity,
+                "queued": queued
+            },
+            default=str
+        )
+
+        db.rpc(
+            "record_agent_cycle",
+            {
+                "p_session": session,
+                "p_scanned": len(result["scan"]),
+                "p_orders": len(queued),
+                "p_closed": closed,
+                "p_details": details
+            }
+        ).execute()
+
+        return {
+            "session": session,
+            "status": "COMPLETED",
+            "stocks_scanned": len(result["scan"]),
+            "proposed_trades": len(
+                result["planned_trades"]
+            ),
+            "orders_created": len(queued),
+            "positions_closed": closed,
+            "execution_actions": pd.DataFrame(
+                activity
+            ),
+            "planned_trades": result[
+                "planned_trades"
+            ]
+        }
 
     finally:
 
