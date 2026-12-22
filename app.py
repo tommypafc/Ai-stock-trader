@@ -185,8 +185,7 @@ if st.button("Analyse stock", type="primary"):
             "Historical simulation only. Results do not "
             "predict future profits."
         )
-
-        except ValueError as e:
+    except ValueError as e:
         st.error(str(e))
 
     except Exception as e:
