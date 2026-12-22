@@ -186,11 +186,17 @@ if st.button("Analyse stock", type="primary"):
             "predict future profits."
         )
 
-    except Exception:
+        except ValueError as e:
+        st.error(str(e))
+
+    except Exception as e:
         st.error(
-            "Analysis failed. Check your API key, "
-            "API limits and trading settings."
+            f"Analysis failed: {type(e).__name__}"
         )
+        if hasattr(e, "code"):
+            st.write("Error code:", e.code)
+        if hasattr(e, "message"):
+            st.write("Error message:", e.message)
 
 from scanner import scan_market, STOCKS
 
