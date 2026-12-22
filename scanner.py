@@ -13,7 +13,9 @@ def analyse_stock(symbol):
     df = get_stock_data(symbol).copy()
 
     if len(df) < 22:
-        raise ValueError("Insufficient price history")
+        raise ValueError(
+            "Insufficient price history"
+        )
 
     close = df["close"]
 
@@ -31,27 +33,46 @@ def analyse_stock(symbol):
     )
 
     delta = close.diff()
-    gain = delta.clip(lower=0).rolling(14).mean()
-    loss = (-delta.clip(upper=0)).rolling(14).mean()
+
+    gain = delta.clip(
+        lower=0
+    ).rolling(14).mean()
+
+    loss = (
+        -delta.clip(upper=0)
+    ).rolling(14).mean()
 
     if loss.iloc[-1] == 0:
-        rsi = 100 if gain.iloc[-1] > 0 else 50
+
+        rsi = (
+            100 if gain.iloc[-1] > 0 else 50
+        )
+
     else:
+
         rs = gain.iloc[-1] / loss.iloc[-1]
+
         rsi = 100 - (100 / (1 + rs))
 
     bullish = fast.iloc[-1] > slow.iloc[-1]
 
     if bullish and momentum > 0 and 45 <= rsi <= 70:
+
         signal = "Bullish setup"
+
     elif not bullish and momentum < 0:
+
         signal = "Bearish setup"
+
     else:
+
         signal = "Neutral"
 
     return {
         "Stock": symbol,
-        "Data date": str(df["date"].iloc[-1].date()),
+        "Data date": str(
+            df["date"].iloc[-1].date()
+        ),
         "Close ($)": round(price, 2),
         "5-day return (%)": round(momentum, 2),
         "Volatility (%)": round(volatility, 2),
@@ -61,57 +82,82 @@ def analyse_stock(symbol):
     }
 
 
-
 def scan_market(symbols=None):
 
     results = []
-    limit_reached = False
 
-    for symbol in symbols or STOCKS:
+    safe_messages = [
+        "API request limit reached",
+        "Daily API safety allowance reached",
+        "Market data provider temporarily blocked",
+        "API subscription restriction",
+        "API key or access issue",
+        "API key missing from Secrets",
+        "Market data connection failed",
+        "Invalid market data request",
+        "Market data unavailable",
+        "Insufficient price history",
+        "Insufficient market history",
+        "Latest market session unavailable",
+        "No completed market data",
+        "No valid market data",
+        "Market database not configured",
+        "Unsupported stock"
+    ]
 
-        if limit_reached:
-            results.append({
-                "Stock": symbol,
-                "Signal": "Unavailable",
-                "Status": "Skipped - API limit reached"
-            })
-            continue
+    for symbol in (
+        STOCKS if symbols is None else symbols
+    ):
 
         try:
-            results.append(analyse_stock(symbol))
+
+            results.append(
+                analyse_stock(symbol)
+            )
 
         except ValueError as error:
 
-            allowed_messages = [
-                "API request limit reached",
-                "API subscription restriction",
-                "API key or access issue",
-                "API key missing from Secrets",
-                "Market data connection failed",
-                "Invalid market data request",
-                "Market data unavailable",
-                "Insufficient price history"
-            ]
-
             message = str(error)
 
-            if message not in allowed_messages:
-                message = "Data processing failed"
+            status = next(
+                (
+                    safe for safe in safe_messages
+                    if message.startswith(safe)
+                ),
+                "Data processing failed"
+            )
 
             results.append({
                 "Stock": symbol,
                 "Signal": "Unavailable",
-                "Status": message
+                "Status": status
             })
 
-            if message == "API request limit reached":
-                limit_reached = True
+        except Exception as error:
 
-        except Exception:
+            status = (
+                "Processing error: "
+                + type(error).__name__
+            )
+
             results.append({
                 "Stock": symbol,
                 "Signal": "Unavailable",
-                "Status": "Unexpected processing error"
+                "Status": status
             })
 
-    return pd.DataFrame(results)
+    columns = [
+        "Stock",
+        "Data date",
+        "Close ($)",
+        "5-day return (%)",
+        "Volatility (%)",
+        "RSI",
+        "Signal",
+        "Status"
+    ]
+
+    return pd.DataFrame(
+        results,
+        columns=columns
+    )
