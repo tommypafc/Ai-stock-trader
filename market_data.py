@@ -5,10 +5,10 @@ import time
 import urllib.request
 import urllib.parse
 import pandas as pd
-import streamlit as st
 import exchange_calendars as xcals
 
 from backup_data import download_backup_prices
+from runtime_config import get_state, get_secret
 
 
 CALENDAR = xcals.get_calendar("XNYS")
@@ -20,7 +20,7 @@ ALLOWED_STOCKS = [
 
 
 def configure_market_data(db):
-    st.session_state["_market_db"] = db
+    get_state()["_market_db"] = db
 
 
 def expected_market_session():
@@ -111,7 +111,7 @@ def save_prices(
 
 def reserve_api_request(db):
 
-    blocked_until = st.session_state.get(
+    blocked_until = get_state().get(
         "_api_blocked_until", 0
     )
 
@@ -134,18 +134,16 @@ def reserve_api_request(db):
 
 def download_prices(symbol):
 
-    db = st.session_state.get("_market_db")
+    db = get_state().get("_market_db")
 
     if db is None:
         raise ValueError(
             "Market database not configured"
         )
 
-    if "ALPHA_VANTAGE_API_KEY" not in st.secrets:
-
-        raise ValueError(
-            "API key missing from Secrets"
-        )
+    api_key = get_secret(
+        "ALPHA_VANTAGE_API_KEY"
+    )
 
     reserve_api_request(db)
 
@@ -153,9 +151,7 @@ def download_prices(symbol):
         "function": "TIME_SERIES_DAILY",
         "symbol": symbol,
         "outputsize": "compact",
-        "apikey": st.secrets[
-            "ALPHA_VANTAGE_API_KEY"
-        ]
+        "apikey": api_key
     })
 
     url = (
@@ -196,7 +192,7 @@ def download_prices(symbol):
             "calls per"
         ]):
 
-            st.session_state[
+            get_state()[
                 "_api_blocked_until"
             ] = time.time() + 3600
 
@@ -321,7 +317,7 @@ def get_stock_data(symbol):
 
         raise ValueError("Unsupported stock")
 
-    db = st.session_state.get("_market_db")
+    db = get_state().get("_market_db")
 
     if db is None:
 
@@ -354,7 +350,7 @@ def get_stock_data(symbol):
 
     except ValueError:
 
-        last_request = st.session_state.get(
+        last_request = get_state().get(
             "_backup_last_request", 0
         )
 
@@ -363,7 +359,7 @@ def get_stock_data(symbol):
         if wait > 0:
             time.sleep(wait)
 
-        st.session_state[
+        get_state()[
             "_backup_last_request"
         ] = time.time()
 
