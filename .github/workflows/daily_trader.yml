@@ -3,6 +3,8 @@ name: AI Trader Daily Runner
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '30 23 * * 1-5'
 
 permissions:
   contents: read
