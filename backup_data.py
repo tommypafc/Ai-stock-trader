@@ -4,23 +4,19 @@ import math
 import urllib.request
 import urllib.parse
 import pandas as pd
-import streamlit as st
+
+from runtime_config import get_secret
 
 
 def download_backup_prices(symbol):
-
-    if "TWELVE_DATA_API_KEY" not in st.secrets:
-        raise ValueError(
-            "Backup API key missing"
-        )
 
     params = urllib.parse.urlencode({
         "symbol": symbol,
         "interval": "1day",
         "outputsize": 100,
-        "apikey": st.secrets[
+        "apikey": get_secret(
             "TWELVE_DATA_API_KEY"
-        ]
+        )
     })
 
     url = (
